@@ -1,0 +1,8 @@
+.DS_Store
+node_modules/
+out/
+.env
+.env.*
+MEMORY.local.md
+SOUL.local.md
+*.log

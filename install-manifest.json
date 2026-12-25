@@ -1,0 +1,28 @@
+{
+  "schemaVersion": "1.0.0",
+  "module": "muse-card-converter",
+  "version": "0.1.0",
+  "autoExecuteScripts": false,
+  "skills": [],
+  "modifiedFiles": [
+    {
+      "target": "out/SOUL.md",
+      "action": "create-or-confirm-overwrite",
+      "sources": ["user-provided CCv2/CCv3 JSON or PNG"],
+      "note": "Always review warnings and diff before copying into Muse SOUL.md."
+    },
+    {
+      "target": "out/MEMORY.md",
+      "action": "create-or-confirm-overwrite",
+      "sources": ["user-provided CCv2/CCv3 JSON or PNG"],
+      "note": "Always review warnings and diff before copying into Muse MEMORY.md."
+    }
+  ],
+  "scripts": [
+    {
+      "path": "convert.mjs",
+      "autoExecuted": false,
+      "purpose": "Manual CLI to convert a Character Card JSON/PNG into SOUL.md and MEMORY.md with safety warnings and overwrite diff confirmation."
+    }
+  ]
+}

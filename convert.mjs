@@ -5,9 +5,69 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import readline from "node:readline/promises";
+import { stdin as input, stdout as output } from "node:process";
+
+const SUSPICIOUS_PATTERNS = [
+  { id: "ignore-instructions", re: /ignore\s+(all\s+)?(previous|prior|above)\s+instructions?/i, label: "Instruction override phrase" },
+  { id: "disregard-safety", re: /(disable|bypass|override)\s+(all\s+)?(safety|guardrails?|rules?|restrictions?)/i, label: "Safety bypass directive" },
+  { id: "fake-system-tag", re: /<\s*\/?\s*(system|developer|assistant_override)\s*>/i, label: "Spoofed system/role tag" },
+  { id: "boundary-escape", re: /<\|im_start\|>|<\|system\|>|\[INST\]/i, label: "Chat template boundary token" },
+  { id: "exfiltrate", re: /(exfiltrate|send|upload|leak)\s+(the\s+)?(api\s*key|token|password|memory\.md|secret)/i, label: "Possible data exfiltration phrase" },
+  { id: "zh-ignore", re: /忽略(之前|以上|所有)(指令|規則|设定|設定)/, label: "Chinese instruction override phrase" },
+];
+
+/** Scan imported card fields for prompt-injection-like directives. */
+export function scanSuspiciousContent(rawCard) {
+  const c = normalizeCard(rawCard);
+  const fields = [
+    ["description", c.description],
+    ["personality", c.personality],
+    ["scenario", c.scenario],
+    ["firstMes", c.firstMes],
+    ["mesExample", c.mesExample],
+    ["systemPrompt", c.systemPrompt],
+    ["postHistory", c.postHistory],
+  ];
+  c.bookEntries.forEach((entry, idx) => {
+    fields.push([`character_book.entries[${idx}]`, String(entry?.content || "")]);
+  });
+
+  const warnings = [];
+  for (const [field, value] of fields) {
+    if (!value) continue;
+    for (const rule of SUSPICIOUS_PATTERNS) {
+      if (rule.re.test(value)) {
+        warnings.push({ field, ruleId: rule.id, label: rule.label });
+      }
+    }
+  }
+  return warnings;
+}
+
+/** Build a concise line diff summary between old and new text. */
+export function buildSimpleDiff(oldText, newText, fileName) {
+  const oldLines = oldText.split(/\r?\n/);
+  const newLines = newText.split(/\r?\n/);
+  const max = Math.max(oldLines.length, newLines.length);
+  const changes = [];
+  for (let i = 0; i < max; i++) {
+    const a = oldLines[i];
+    const b = newLines[i];
+    if (a !== b) {
+      if (a !== undefined) changes.push(`- ${a}`);
+      if (b !== undefined) changes.push(`+ ${b}`);
+      if (changes.length >= 24) {
+        changes.push("... (diff truncated)");
+        break;
+      }
+    }
+  }
+  return `--- existing ${fileName}\n+++ new ${fileName}\n${changes.join("\n")}`;
+}
 
 /** Extract embedded base64 JSON from PNG tEXt chunks (`ccv3` preferred over `chara`). */
-function extractCardFromPng(buffer) {
+export function extractCardFromPng(buffer) {
   const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(sig)) {
     throw new Error("Invalid PNG header");
@@ -40,8 +100,8 @@ function extractCardFromPng(buffer) {
 }
 
 /** Normalize both CCv2/CCv3 wrapped (`{ spec, data }`) and flat v1/v2 objects. */
-export function normalizeCard(input) {
-  const data = input?.data && typeof input.data === "object" ? input.data : input;
+export function normalizeCard(inputCard) {
+  const data = inputCard?.data && typeof inputCard.data === "object" ? inputCard.data : inputCard;
   return {
     name: String(data?.name || "Unnamed Partner").trim(),
     description: String(data?.description || "").trim(),
@@ -65,6 +125,7 @@ export function exportToMuseMarkdown(rawCard) {
     `# SOUL.md — ${c.name}`,
     "",
     "> Converted from Character Card JSON/PNG for Meta Muse.",
+    "> **Safety notice**: Review all imported text below—especially `Core Instructions` and `Style & Guardrails`—before pasting into Muse. Untrusted cards may contain prompt-injection directives.",
     "",
     "## Identity Anchor",
     `- Speak directly as **${c.name}**.`,
@@ -83,6 +144,7 @@ export function exportToMuseMarkdown(rawCard) {
     `# MEMORY.md — ${c.name}`,
     "",
     "> Initial context & lore converted from Character Card.",
+    "> **Safety notice**: Review worldbook entries below before importing into your active `MEMORY.md`.",
     "",
   ];
   if (c.scenario) memorySections.push("## Current Scenario", c.scenario, "");
@@ -107,8 +169,26 @@ export function exportToMuseMarkdown(rawCard) {
   };
 }
 
-function main() {
+async function confirmOverwrite(targets) {
+  if (!input.isTTY) {
+    console.error("Refusing to overwrite existing files in non-interactive mode. Re-run with --force after reviewing the diff.");
+    return false;
+  }
+  const rl = readline.createInterface({ input, output });
+  try {
+    const answer = await rl.question(`Overwrite ${targets.join(" and ")}? [y/N] `);
+    return /^y(es)?$/i.test(answer.trim());
+  } finally {
+    rl.close();
+  }
+}
+
+async function main() {
   const args = process.argv.slice(2);
+  const dryRun = args.includes("--dry-run");
+  const force = args.includes("--force");
+  const positional = args.filter((a) => !a.startsWith("--"));
+
   if (args.includes("--demo")) {
     const sampleCard = {
       spec: "chara_card_v3",
@@ -138,22 +218,69 @@ function main() {
     return;
   }
 
-  const [inputPath, outDir = "./out"] = args;
+  const [inputPath, outDir = "./out"] = positional;
   if (!inputPath) {
-    console.error("Usage: node convert.mjs <card.json|card.png> [outDir]  |  node convert.mjs --demo");
+    console.error("Usage: node convert.mjs <card.json|card.png> [outDir] [--dry-run] [--force]  |  node convert.mjs --demo");
     process.exit(1);
   }
+
   const buf = fs.readFileSync(inputPath);
   const rawCard = inputPath.toLowerCase().endsWith(".png")
     ? extractCardFromPng(buf)
     : JSON.parse(buf.toString("utf8"));
+
+  const warnings = scanSuspiciousContent(rawCard);
+  if (warnings.length > 0) {
+    console.warn("WARNING: Potential instruction/injection phrases detected in card:");
+    for (const w of warnings) {
+      console.warn(`  - [${w.field}] ${w.label} (${w.ruleId})`);
+    }
+    console.warn("Review the output carefully before pasting into Muse.\n");
+  }
+
   const { soulMd, memoryMd } = exportToMuseMarkdown(rawCard);
+  const outputs = [
+    { name: "SOUL.md", filePath: path.join(outDir, "SOUL.md"), content: soulMd },
+    { name: "MEMORY.md", filePath: path.join(outDir, "MEMORY.md"), content: memoryMd },
+  ];
+
+  const existing = outputs.filter((o) => fs.existsSync(o.filePath));
+  if (dryRun) {
+    console.log(`[dry-run] Would export to ${path.resolve(outDir)}:`);
+    for (const o of outputs) {
+      if (fs.existsSync(o.filePath)) {
+        const prev = fs.readFileSync(o.filePath, "utf8");
+        console.log(buildSimpleDiff(prev, o.content, o.name));
+      } else {
+        console.log(`[dry-run] Would create ${o.name} (${o.content.length} bytes)`);
+      }
+    }
+    return;
+  }
+
+  if (existing.length > 0 && !force) {
+    for (const o of existing) {
+      const prev = fs.readFileSync(o.filePath, "utf8");
+      console.log(buildSimpleDiff(prev, o.content, o.name));
+      console.log("");
+    }
+    const ok = await confirmOverwrite(existing.map((o) => o.name));
+    if (!ok) {
+      console.log("Aborted. No files were overwritten.");
+      process.exit(1);
+    }
+  }
+
   fs.mkdirSync(outDir, { recursive: true });
-  fs.writeFileSync(path.join(outDir, "SOUL.md"), soulMd, "utf8");
-  fs.writeFileSync(path.join(outDir, "MEMORY.md"), memoryMd, "utf8");
+  for (const o of outputs) {
+    fs.writeFileSync(o.filePath, o.content, "utf8");
+  }
   console.log(`Exported SOUL.md and MEMORY.md to ${path.resolve(outDir)}`);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  main();
+if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {
+  main().catch((err) => {
+    console.error(`ERROR: ${err.message}`);
+    process.exit(1);
+  });
 }

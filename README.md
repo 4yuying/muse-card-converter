@@ -6,20 +6,45 @@ Inspired by **Project AIRI**'s `packages/ccc` Character Card V3 codec (`exportTo
 
 ---
 
-## Quick Start
+## Safety Warning
 
+Third-party Character Cards often contain untrusted instructions inside `system_prompt`, `post_history_instructions`, `description`, or `character_book.entries`.
+- `convert.mjs` prints warnings to `stderr` when it detects suspicious prompt-injection phrases.
+- Generated `SOUL.md` and `MEMORY.md` include a review header. **Always inspect the output before pasting it into Muse.**
+- If `SOUL.md` or `MEMORY.md` already exists in the output directory, `convert.mjs` prints a diff and refuses to overwrite silently unless you confirm interactively (`y`) or pass `--force`.
+
+---
+
+## Safe Installation & Usage (v0.1.0)
+
+No scripts execute automatically (see [`install-manifest.json`](./install-manifest.json)).
+
+1. **Read-only inspect** (pinned tag `v0.1.0`):
+   ```bash
+   git clone --branch v0.1.0 --depth 1 https://github.com/4yuying/muse-card-converter.git
+   ```
+2. **Dry-run preview**:
+   ```bash
+   node convert.mjs ./character.json ./out --dry-run
+   ```
+3. **Convert & confirm diff**:
+   ```bash
+   node convert.mjs ./character.json ./out
+   node convert.mjs ./character.png ./out
+   node convert.mjs --demo
+   ```
+4. **Review** generated `./out/SOUL.md` and `./out/MEMORY.md` before manually merging into Muse (back up your existing Muse files first).
+
+### Uninstall / Rollback
+Delete the cloned repo directory and any unwanted files in `./out/`.
+
+---
+
+## Tests
 ```bash
-# Convert a Character Card JSON or PNG into ./out/SOUL.md & ./out/MEMORY.md
-node convert.mjs ./character.json ./out
-node convert.mjs ./character.png ./out
-
-# Run the built-in self-test with an original sample card
-node convert.mjs --demo
+node --check convert.mjs
+node --test test/convert.test.mjs
 ```
-
-## What It Extracts
-- **`SOUL.md`**: `name`, `description`, `personality`, `system_prompt`, `post_history_instructions`, `mes_example` (trimmed), plus optional `creator_notes` summary.
-- **`MEMORY.md`**: `scenario`, `first_mes`, `alternate_greetings` (reference), and `character_book.entries` (converted into structured worldbook notes).
 
 ## Privacy & Rights
 Only convert character cards you own or have permission to use. Never commit private cards or exported `MEMORY.md` files to public repositories.

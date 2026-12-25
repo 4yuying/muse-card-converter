@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Syntax check
+        run: node --check convert.mjs
+      - name: Run conversion & safety tests
+        run: node --test test/convert.test.mjs
+      - name: Validate install manifest & skill structure (if present)
+        run: |
+          node -e 'const fs=require("fs"); JSON.parse(fs.readFileSync("install-manifest.json","utf8")); console.log("Manifest JSON OK");'
+          node -e '
+            const fs=require("fs");
+            const path=require("path");
+            if (!fs.existsSync("skills")) { console.log("No skills/ dir to audit (OK)."); process.exit(0); }
+            for (const d of fs.readdirSync("skills", { withFileTypes: true })) {
+              if (!d.isDirectory()) continue;
+              const p = path.join("skills", d.name, "SKILL.md");
+              if (!fs.existsSync(p)) throw new Error("Missing " + p);
+            }
+          '

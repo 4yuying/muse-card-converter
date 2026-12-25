@@ -1,8 +1,6 @@
 # muse-card-converter
 
 > Convert Character Card V2/V3 (`.json` or `.png` with `chara`/`ccv3` metadata) into Meta Muse `SOUL.md` and `MEMORY.md`.
->
-> 把既有的角色卡（SillyTavern / Character Card V2/V3 的 JSON 或 PNG）一鍵轉成 Meta Muse 能直接貼上的 `SOUL.md` 與 `MEMORY.md`。
 
 Inspired by **Project AIRI**'s `packages/ccc` Character Card V3 codec (`exportToMD`). Zero external dependencies — requires only Node.js >= 18.
 

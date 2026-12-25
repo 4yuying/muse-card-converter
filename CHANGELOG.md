@@ -2,6 +2,12 @@
 
 All notable changes to `muse-card-converter` are documented in this file.
 
+## [0.1.2] - 2026-12-25
+
+### Added
+- Docs-only release adding `README.ja.md` and unified EN / zh-TW / JA language-switcher header (no code changes).
+- Release checksums published as `SHA256SUMS.txt` on the `v0.1.2` GitHub Release.
+
 ## [0.1.1] - 2026-12-25
 
 ### Added

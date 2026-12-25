@@ -1,6 +1,6 @@
 # muse-card-converter
 
-[English](./README.md) | **繁體中文 (台灣)**
+[English](./README.md) | **繁體中文 (台灣)** | [日本語](./README.ja.md)
 
 > 把 Character Card V2/V3 角色卡（JSON 或含 `chara` / `ccv3` 的 PNG）轉成 Meta Muse 的 `SOUL.md` 與 `MEMORY.md`。
 
@@ -17,10 +17,10 @@
 
 ---
 
-## 使用方式（固定版本 `v0.1.1`）
+## 使用方式（固定版本 `v0.1.2`）
 
 ```bash
-git clone --branch v0.1.1 --depth 1 https://github.com/4yuying/muse-card-converter.git
+git clone --branch v0.1.2 --depth 1 https://github.com/4yuying/muse-card-converter.git
 
 # 單檔預覽（不寫檔）
 node convert.mjs ./character.json ./out --dry-run

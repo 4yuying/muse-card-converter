@@ -1,6 +1,6 @@
 # muse-card-converter
 
-**English** | [繁體中文 (台灣)](./README.zh-TW.md)
+**English** | [繁體中文 (台灣)](./README.zh-TW.md) | [日本語](./README.ja.md)
 
 > Convert Character Card V2/V3 (`.json` or `.png` with `chara`/`ccv3` metadata) into Meta Muse `SOUL.md` and `MEMORY.md`.
 
@@ -17,13 +17,13 @@ Third-party Character Cards often contain untrusted instructions inside `system_
 
 ---
 
-## Safe Installation & Usage (v0.1.1)
+## Safe Installation & Usage (v0.1.2)
 
 No scripts execute automatically (see [`install-manifest.json`](./install-manifest.json)).
 
-1. **Read-only inspect** (pinned tag `v0.1.1`):
+1. **Read-only inspect** (pinned tag `v0.1.2`):
    ```bash
-   git clone --branch v0.1.1 --depth 1 https://github.com/4yuying/muse-card-converter.git
+   git clone --branch v0.1.2 --depth 1 https://github.com/4yuying/muse-card-converter.git
    ```
 2. **Dry-run preview**:
    ```bash

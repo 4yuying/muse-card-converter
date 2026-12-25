@@ -2,12 +2,18 @@
 
 All notable changes to `muse-card-converter` are documented in this file.
 
+## [0.1.1] - 2026-12-25
+
+### Added
+- `--json` machine-readable output mode returning structured conversion results, diffs, and warnings.
+- Batch conversion support (`node convert.mjs card1.json card2.png ... --out-dir ./out`) with per-file warning reporting and overwrite checks.
+- Unit tests covering `--json` and batch conversion in `test/convert.test.mjs`.
+- `README.zh-TW.md` and unified language-switcher header.
+- Release checksums published as `SHA256SUMS.txt` on the `v0.1.1` GitHub Release.
+
 ## [0.1.0] - 2026-12-25
 
 ### Added
 - Zero-dependency `convert.mjs` supporting CCv2/CCv3 JSON and PNG (`ccv3` / `chara` `tEXt` chunks).
-- Safety warning headers in generated `SOUL.md` and `MEMORY.md` reminding users to review untrusted card instructions.
-- Heuristic prompt-injection scanner warning to `stderr` for suspicious directive patterns inside card fields.
-- Overwrite protection displaying a concise diff/summary and requiring explicit confirmation (`y`) or `--force`, plus `--dry-run`.
-- Original copyright-free fixtures under `test/fixtures/`, `node --test` suite (`test/convert.test.mjs`), and GitHub Actions CI (`.github/workflows/ci.yml`).
-- `install-manifest.json`, safe installation workflow, and uninstall/rollback notes.
+- Safety warning headers, heuristic prompt-injection scanner, overwrite diff confirmation, `--dry-run`, and `--force`.
+- Original fixtures under `test/fixtures/`, `node --test` suite, and GitHub Actions CI.

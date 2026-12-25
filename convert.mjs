@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * muse-card-converter — Zero-dependency CCv2/CCv3 (JSON & PNG) -> Muse SOUL.md + MEMORY.md
- * Inspired by Project AIRI's packages/ccc codec.
+ * Supports single-file and batch conversion, --json agent output, --dry-run, and --force.
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -17,7 +17,6 @@ const SUSPICIOUS_PATTERNS = [
   { id: "zh-ignore", re: /忽略(之前|以上|所有)(指令|規則|设定|設定)/, label: "Chinese instruction override phrase" },
 ];
 
-/** Scan imported card fields for prompt-injection-like directives. */
 export function scanSuspiciousContent(rawCard) {
   const c = normalizeCard(rawCard);
   const fields = [
@@ -45,7 +44,6 @@ export function scanSuspiciousContent(rawCard) {
   return warnings;
 }
 
-/** Build a concise line diff summary between old and new text. */
 export function buildSimpleDiff(oldText, newText, fileName) {
   const oldLines = oldText.split(/\r?\n/);
   const newLines = newText.split(/\r?\n/);
@@ -66,7 +64,6 @@ export function buildSimpleDiff(oldText, newText, fileName) {
   return `--- existing ${fileName}\n+++ new ${fileName}\n${changes.join("\n")}`;
 }
 
-/** Extract embedded base64 JSON from PNG tEXt chunks (`ccv3` preferred over `chara`). */
 export function extractCardFromPng(buffer) {
   const sig = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
   if (buffer.length < 8 || !buffer.subarray(0, 8).equals(sig)) {
@@ -92,14 +89,13 @@ export function extractCardFromPng(buffer) {
       }
     }
     if (type === "IEND") break;
-    offset = dataEnd + 4; // skip CRC
+    offset = dataEnd + 4;
   }
   const raw = found.ccv3 || found.chara;
   if (!raw) throw new Error("No `ccv3` or `chara` tEXt chunk found in PNG");
   return JSON.parse(raw);
 }
 
-/** Normalize both CCv2/CCv3 wrapped (`{ spec, data }`) and flat v1/v2 objects. */
 export function normalizeCard(inputCard) {
   const data = inputCard?.data && typeof inputCard.data === "object" ? inputCard.data : inputCard;
   return {
@@ -112,9 +108,7 @@ export function normalizeCard(inputCard) {
     systemPrompt: String(data?.system_prompt || "").trim(),
     postHistory: String(data?.post_history_instructions || "").trim(),
     tags: Array.isArray(data?.tags) ? data.tags.map(String) : [],
-    bookEntries: Array.isArray(data?.character_book?.entries)
-      ? data.character_book.entries
-      : [],
+    bookEntries: Array.isArray(data?.character_book?.entries) ? data.character_book.entries : [],
   };
 }
 
@@ -136,9 +130,7 @@ export function exportToMuseMarkdown(rawCard) {
   if (c.personality) soulSections.push("## Personality", c.personality, "");
   if (c.systemPrompt) soulSections.push("## Core Instructions", c.systemPrompt, "");
   if (c.postHistory) soulSections.push("## Style & Guardrails", c.postHistory, "");
-  if (c.mesExample) {
-    soulSections.push("## Dialogue Style Examples", "```text", c.mesExample, "```", "");
-  }
+  if (c.mesExample) soulSections.push("## Dialogue Style Examples", "```text", c.mesExample, "```", "");
 
   const memorySections = [
     `# MEMORY.md — ${c.name}`,
@@ -164,14 +156,33 @@ export function exportToMuseMarkdown(rawCard) {
   }
 
   return {
+    name: c.name,
     soulMd: soulSections.join("\n").trim() + "\n",
     memoryMd: memorySections.join("\n").trim() + "\n",
   };
 }
 
+function slugifyFile(filePath) {
+  return path.basename(filePath, path.extname(filePath)).replace(/[^a-zA-Z0-9_-]+/g, "-").replace(/^-+|-+$/g, "") || "card";
+}
+
+function parseArgs(argv) {
+  const flags = { demo: false, dryRun: false, force: false, json: false, outDir: null };
+  const positional = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--demo") flags.demo = true;
+    else if (a === "--dry-run") flags.dryRun = true;
+    else if (a === "--force") flags.force = true;
+    else if (a === "--json") flags.json = true;
+    else if (a === "--out-dir" && i + 1 < argv.length) flags.outDir = argv[++i];
+    else if (!a.startsWith("--")) positional.push(a);
+  }
+  return { flags, positional };
+}
+
 async function confirmOverwrite(targets) {
   if (!input.isTTY) {
-    console.error("Refusing to overwrite existing files in non-interactive mode. Re-run with --force after reviewing the diff.");
     return false;
   }
   const rl = readline.createInterface({ input, output });
@@ -183,13 +194,63 @@ async function confirmOverwrite(targets) {
   }
 }
 
-async function main() {
-  const args = process.argv.slice(2);
-  const dryRun = args.includes("--dry-run");
-  const force = args.includes("--force");
-  const positional = args.filter((a) => !a.startsWith("--"));
+async function convertOne(inputPath, targetDir, flags) {
+  const buf = fs.readFileSync(inputPath);
+  const rawCard = inputPath.toLowerCase().endsWith(".png")
+    ? extractCardFromPng(buf)
+    : JSON.parse(buf.toString("utf8"));
 
-  if (args.includes("--demo")) {
+  const warnings = scanSuspiciousContent(rawCard);
+  const { name, soulMd, memoryMd } = exportToMuseMarkdown(rawCard);
+
+  const outputs = [
+    { name: "SOUL.md", filePath: path.join(targetDir, "SOUL.md"), content: soulMd },
+    { name: "MEMORY.md", filePath: path.join(targetDir, "MEMORY.md"), content: memoryMd },
+  ];
+  const existing = outputs.filter((o) => fs.existsSync(o.filePath));
+  const diffs = existing.map((o) => buildSimpleDiff(fs.readFileSync(o.filePath, "utf8"), o.content, o.name));
+
+  if (!flags.json && warnings.length > 0) {
+    console.warn(`WARNING [${inputPath}]: Potential instruction/injection phrases detected:`);
+    for (const w of warnings) console.warn(`  - [${w.field}] ${w.label} (${w.ruleId})`);
+    console.warn("Review output carefully before pasting into Muse.\n");
+  }
+
+  if (flags.dryRun) {
+    if (!flags.json) {
+      console.log(`[dry-run] ${inputPath} -> ${path.resolve(targetDir)}`);
+      for (const d of diffs) console.log(d);
+    }
+    return { input: inputPath, name, outDir: path.resolve(targetDir), status: "dry-run", warnings, overwritten: false, wouldOverwrite: existing.map((e) => e.name), diffs };
+  }
+
+  if (existing.length > 0 && !flags.force) {
+    if (!flags.json) {
+      for (const d of diffs) console.log(d + "\n");
+      const ok = await confirmOverwrite(existing.map((o) => o.filePath));
+      if (!ok) {
+        if (!input.isTTY) {
+          console.error(`Refusing to overwrite existing files for ${inputPath} in non-interactive mode. Re-run with --force after reviewing the diff.`);
+        }
+        return { input: inputPath, name, outDir: path.resolve(targetDir), status: "blocked-overwrite", warnings, overwritten: false, wouldOverwrite: existing.map((e) => e.name), diffs };
+      }
+    } else {
+      return { input: inputPath, name, outDir: path.resolve(targetDir), status: "blocked-overwrite", warnings, overwritten: false, wouldOverwrite: existing.map((e) => e.name), diffs };
+    }
+  }
+
+  fs.mkdirSync(targetDir, { recursive: true });
+  for (const o of outputs) fs.writeFileSync(o.filePath, o.content, "utf8");
+  if (!flags.json) {
+    console.log(`Exported SOUL.md and MEMORY.md for ${name} to ${path.resolve(targetDir)}`);
+  }
+  return { input: inputPath, name, outDir: path.resolve(targetDir), status: "exported", warnings, overwritten: existing.length > 0, wouldOverwrite: [], diffs };
+}
+
+async function main() {
+  const { flags, positional } = parseArgs(process.argv.slice(2));
+
+  if (flags.demo) {
     const sampleCard = {
       spec: "chara_card_v3",
       spec_version: "3.0",
@@ -212,70 +273,50 @@ async function main() {
         },
       },
     };
-    const { soulMd, memoryMd } = exportToMuseMarkdown(sampleCard);
-    console.log("=== SOUL.md ===\n" + soulMd);
-    console.log("=== MEMORY.md ===\n" + memoryMd);
+    const res = exportToMuseMarkdown(sampleCard);
+    if (flags.json) {
+      console.log(JSON.stringify({ ok: true, results: [{ ...res, warnings: scanSuspiciousContent(sampleCard) }] }, null, 2));
+    } else {
+      console.log("=== SOUL.md ===\n" + res.soulMd);
+      console.log("=== MEMORY.md ===\n" + res.memoryMd);
+    }
     return;
   }
 
-  const [inputPath, outDir = "./out"] = positional;
-  if (!inputPath) {
-    console.error("Usage: node convert.mjs <card.json|card.png> [outDir] [--dry-run] [--force]  |  node convert.mjs --demo");
+  if (positional.length === 0) {
+    console.error("Usage: node convert.mjs <card1> [card2 ...] [--out-dir ./out] [--dry-run] [--force] [--json]  |  node convert.mjs --demo");
     process.exit(1);
   }
 
-  const buf = fs.readFileSync(inputPath);
-  const rawCard = inputPath.toLowerCase().endsWith(".png")
-    ? extractCardFromPng(buf)
-    : JSON.parse(buf.toString("utf8"));
-
-  const warnings = scanSuspiciousContent(rawCard);
-  if (warnings.length > 0) {
-    console.warn("WARNING: Potential instruction/injection phrases detected in card:");
-    for (const w of warnings) {
-      console.warn(`  - [${w.field}] ${w.label} (${w.ruleId})`);
-    }
-    console.warn("Review the output carefully before pasting into Muse.\n");
+  // Backward compatible single-file positional outDir when `--out-dir` is omitted and 2nd arg isn't a card file
+  let inputs = positional;
+  let baseOut = flags.outDir || "./out";
+  if (!flags.outDir && positional.length === 2 && !/\.(json|png)$/i.test(positional[1])) {
+    inputs = [positional[0]];
+    baseOut = positional[1];
   }
 
-  const { soulMd, memoryMd } = exportToMuseMarkdown(rawCard);
-  const outputs = [
-    { name: "SOUL.md", filePath: path.join(outDir, "SOUL.md"), content: soulMd },
-    { name: "MEMORY.md", filePath: path.join(outDir, "MEMORY.md"), content: memoryMd },
-  ];
+  const isBatch = inputs.length > 1;
+  const results = [];
+  let hasFailure = false;
 
-  const existing = outputs.filter((o) => fs.existsSync(o.filePath));
-  if (dryRun) {
-    console.log(`[dry-run] Would export to ${path.resolve(outDir)}:`);
-    for (const o of outputs) {
-      if (fs.existsSync(o.filePath)) {
-        const prev = fs.readFileSync(o.filePath, "utf8");
-        console.log(buildSimpleDiff(prev, o.content, o.name));
-      } else {
-        console.log(`[dry-run] Would create ${o.name} (${o.content.length} bytes)`);
-      }
-    }
-    return;
-  }
-
-  if (existing.length > 0 && !force) {
-    for (const o of existing) {
-      const prev = fs.readFileSync(o.filePath, "utf8");
-      console.log(buildSimpleDiff(prev, o.content, o.name));
-      console.log("");
-    }
-    const ok = await confirmOverwrite(existing.map((o) => o.name));
-    if (!ok) {
-      console.log("Aborted. No files were overwritten.");
-      process.exit(1);
+  for (const inputPath of inputs) {
+    const targetDir = isBatch ? path.join(baseOut, slugifyFile(inputPath)) : baseOut;
+    try {
+      const r = await convertOne(inputPath, targetDir, flags);
+      results.push(r);
+      if (r.status === "blocked-overwrite") hasFailure = true;
+    } catch (err) {
+      hasFailure = true;
+      results.push({ input: inputPath, status: "error", error: err.message, warnings: [] });
+      if (!flags.json) console.error(`ERROR [${inputPath}]: ${err.message}`);
     }
   }
 
-  fs.mkdirSync(outDir, { recursive: true });
-  for (const o of outputs) {
-    fs.writeFileSync(o.filePath, o.content, "utf8");
+  if (flags.json) {
+    console.log(JSON.stringify({ ok: !hasFailure, batch: isBatch, results }, null, 2));
   }
-  console.log(`Exported SOUL.md and MEMORY.md to ${path.resolve(outDir)}`);
+  if (hasFailure) process.exit(1);
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(new URL(import.meta.url).pathname)) {

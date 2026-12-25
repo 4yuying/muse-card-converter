@@ -16,18 +16,20 @@ jobs:
           node-version: "22"
       - name: Syntax check
         run: node --check convert.mjs
-      - name: Run conversion & safety tests
+      - name: Run conversion, JSON, batch & safety tests
         run: node --test test/convert.test.mjs
-      - name: Validate install manifest & skill structure (if present)
+      - name: Validate install manifest JSON & relative Markdown links
         run: |
-          node -e 'const fs=require("fs"); JSON.parse(fs.readFileSync("install-manifest.json","utf8")); console.log("Manifest JSON OK");'
           node -e '
-            const fs=require("fs");
-            const path=require("path");
-            if (!fs.existsSync("skills")) { console.log("No skills/ dir to audit (OK)."); process.exit(0); }
-            for (const d of fs.readdirSync("skills", { withFileTypes: true })) {
-              if (!d.isDirectory()) continue;
-              const p = path.join("skills", d.name, "SKILL.md");
-              if (!fs.existsSync(p)) throw new Error("Missing " + p);
+            const fs = require("fs");
+            const path = require("path");
+            const m = JSON.parse(fs.readFileSync("install-manifest.json", "utf8"));
+            if (m.autoExecuteScripts !== false) throw new Error("autoExecuteScripts must be false");
+            for (const f of fs.readdirSync(".").filter(x => x.endsWith(".md"))) {
+              const txt = fs.readFileSync(f, "utf8");
+              for (const match of txt.matchAll(/\]\((\.\/[^)#]+)\)/g)) {
+                if (!fs.existsSync(path.resolve(match[1]))) throw new Error("Broken link in " + f + ": " + match[1]);
+              }
             }
+            console.log("Manifest & relative links OK:", m.module, "v" + m.version);
           '
